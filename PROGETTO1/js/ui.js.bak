@@ -1,0 +1,1470 @@
+// UI Logic, DOM Manipulation, and Selection Handling
+
+// --- Utility Functions ---
+
+function showStatus(message, type = 'info') {
+    const statusEl = document.getElementById('statusMessage');
+    statusEl.textContent = message;
+    statusEl.className = 'status-message ' + type;
+    statusEl.style.display = 'block';
+
+    setTimeout(() => {
+        statusEl.style.display = 'none';
+    }, 5000);
+}
+
+function showModal(title, message, type = 'info') {
+    const modal = document.getElementById('customModal');
+    const modalTitle = document.getElementById('modalTitle');
+    const modalMessage = document.getElementById('modalMessage');
+
+    modalTitle.textContent = title;
+    modalMessage.textContent = message;
+
+    // Possiamo aggiungere classi condizionali al titolo in base al tipo se necessario
+    modal.classList.remove('hidden');
+}
+
+function closeModal() {
+    const modal = document.getElementById('customModal');
+    modal.classList.add('hidden');
+}
+
+function switchTab(tabId) {
+    // Nascondi tutte le tab content
+    document.querySelectorAll('.tab-content').forEach(tab => {
+        tab.classList.remove('active');
+    });
+
+    // Disattiva tutti i bottoni tab
+    document.querySelectorAll('.tab').forEach(btn => {
+        btn.classList.remove('active');
+    });
+
+    // Mostra tab content selezionata
+    const targetContent = document.getElementById(tabId);
+    if (targetContent) targetContent.classList.add('active');
+
+    // Attiva bottone tab corrispondente
+    // Cerchiamo il div con classe .tab che ha l'onclick corrispondente
+    const activeBtn = Array.from(document.querySelectorAll('.tab')).find(btn =>
+        btn.getAttribute('onclick') && btn.getAttribute('onclick').includes(`'${tabId}'`)
+    );
+
+    if (activeBtn) {
+        activeBtn.classList.add('active');
+    }
+
+    // Trigger resize per i grafici se necessario
+    if (tabId === 'patrimoniale-grafici' || tabId === 'economico-grafici') {
+        setTimeout(() => { // Safe delay for rendering
+            window.dispatchEvent(new Event('resize'));
+        }, 100);
+
+        // Forza aggiornamento grafici se necessario
+        try {
+            if (tabId === 'patrimoniale-grafici' && typeof updatePatrimonialeGrafici === 'function') {
+                updatePatrimonialeGrafici();
+            } else if (tabId === 'economico-grafici' && typeof updateContoEconomicoGrafici === 'function') {
+                updateContoEconomicoGrafici();
+            }
+        } catch (e) {
+            console.error("Error updating charts in switchTab:", e);
+        }
+    }
+}
+
+// Helper per toggleSubRows aggiornato per struttura piatta
+function toggleSubRows(parentId) {
+    // Trova l'icona del bottone
+    const btn = document.getElementById(`btn-${parentId}`);
+
+    // Trova tutte le righe che sono figlie dirette di questo parent
+    const children = document.querySelectorAll(`.child-of-${parentId}`);
+
+    if (children.length === 0) return;
+
+    // Determina lo stato attuale guardando il primo figlio
+    const isHidden = children[0].style.display === 'none';
+
+    children.forEach(row => {
+        row.style.display = isHidden ? 'table-row' : 'none';
+    });
+
+    if (btn) {
+        btn.textContent = isHidden ? '−' : '+';
+    }
+}
+
+function toggleForm() {
+    const form = document.getElementById('importForm');
+    form.classList.toggle('hidden');
+}
+
+// --- Selection Logic ---
+
+function toggleCompanySelection(id) {
+    const stringId = String(id);
+    if (selectedCompanies.some(c => String(c) === stringId)) {
+        selectedCompanies = selectedCompanies.filter(c => String(c) !== stringId);
+    } else {
+        selectedCompanies.push(id);
+    }
+    updateUI();
+}
+
+function toggleYearSelection(year) {
+    const isSelected = selectedYears.some(y => y == year);
+    if (isSelected) {
+        selectedYears = selectedYears.filter(y => y != year);
+    } else {
+        selectedYears.push(year);
+    }
+    updateUI();
+}
+
+function selectAllCompanies() {
+    const allCompanyIds = companies.map(c => c.id);
+    selectedCompanies = [...allCompanyIds];
+    updateUI();
+}
+
+function deselectAllCompanies() {
+    selectedCompanies = [];
+    updateUI();
+}
+
+function selectAllYears() {
+    const allYears = [...new Set(companies.map(c => c.anno))].sort((a, b) => b - a);
+    selectedYears = [...allYears];
+    updateUI();
+}
+
+function deselectAllYears() {
+    selectedYears = [];
+    updateUI();
+}
+
+function selectLatestYear() {
+    const allYears = [...new Set(companies.map(c => c.anno))].sort((a, b) => b - a);
+    selectedYears = allYears.length > 0 ? [allYears[0]] : [];
+    updateUI();
+}
+
+function toggleCompanyMode() {
+    comparisonMode = comparisonMode === 'company' ? 'year' : 'company';
+    const btn = document.getElementById('companyModeBtn');
+    if (comparisonMode === 'company') {
+        btn.innerHTML = '<span>🏢</span> Modalità: Per Azienda';
+    } else {
+        btn.innerHTML = '<span>📅</span> Modalità: Per Anno';
+    }
+    updateUI();
+}
+
+function clearAllSelections() {
+    selectedCompanies = [];
+    selectedYears = [];
+    updateUI();
+    updateSelectionInfo();
+}
+
+function filterCompanies() {
+    companyFilterText = document.getElementById('companySearch').value.toLowerCase();
+    updateCompaniesList();
+}
+
+function filterYears() {
+    yearFilterText = document.getElementById('yearSearch').value;
+    updateYearsList();
+}
+
+function showSelectionControls() {
+    document.getElementById('analysisSection').classList.add('hidden');
+    document.getElementById('selectionControls').classList.remove('hidden');
+    document.getElementById('emptyState').classList.add('hidden');
+    updateSelectionInfo();
+}
+
+function hideSelectionControls() {
+    document.getElementById('selectionControls').classList.add('hidden');
+    if (selectedCompanies.length > 0 && selectedYears.length > 0) {
+        document.getElementById('analysisSection').classList.remove('hidden');
+    }
+}
+
+// --- Main Update Functions ---
+
+function updateUI() {
+    updateCompaniesList();
+    updateYearsList();
+    updateAnalysis();
+    updateSelectionInfo();
+}
+
+function updateVisibleCounts() {
+    // Conta aziende visibili
+    const visibleCompanies = companies.filter(c => {
+        const matchesSearch = companyFilterText === '' ||
+            (c.nome && c.nome.toLowerCase().includes(companyFilterText)) ||
+            (c.ragioneSociale && c.ragioneSociale.toLowerCase().includes(companyFilterText));
+        return matchesSearch;
+    });
+    document.getElementById('visibleCompaniesCount').textContent = visibleCompanies.length;
+
+    // Conta anni visibili
+    const allYears = [...new Set(companies.map(c => c.anno))].sort((a, b) => b - a);
+    const visibleYears = allYears.filter(year => {
+        return yearFilterText === '' || year.toString().includes(yearFilterText);
+    });
+    document.getElementById('visibleYearsCount').textContent = visibleYears.length;
+}
+
+function updateSelectionInfo() {
+    // Helper per aggiornare testo in modo sicuro
+    const safeSetText = (id, text) => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = text;
+    };
+
+    // Contatori selezione corrente
+    safeSetText('selectedCompaniesCount', selectedCompanies.length);
+    safeSetText('selectedYearsCount', selectedYears.length);
+
+    // Dati validi (match azienda + anno)
+    const validBilanci = companies.filter(c =>
+        selectedCompanies.some(sc => sc == c.id) &&
+        selectedYears.some(sy => sy == c.anno)
+    );
+    const count = validBilanci.length;
+
+    safeSetText('totalCombinations', count);
+
+    // Contatori totali disponibili nel sistema
+    safeSetText('totalCompaniesCount', companies.length);
+    const allYears = [...new Set(companies.map(c => c.anno))];
+    safeSetText('totalYearsCount', allYears.length);
+
+    // Contatori visibili
+    updateVisibleCounts();
+
+    // Statistiche
+    updateComparisonStats();
+
+    // Aggiorna badge delle tab
+    updateTabBadges();
+}
+
+function updateTabBadges() {
+    // Calcoliamo una volta sola i bilanci effettivamente validi (match azienda + anno)
+    const validBilanci = companies.filter(c =>
+        selectedCompanies.some(sc => sc == c.id) &&
+        selectedYears.some(sy => sy == c.anno)
+    );
+
+    const count = validBilanci.length;
+
+    const badgeIds = [
+        'tabPanoramicaCount',
+        'tabPatrimonialeCount',
+        'tabEconomicoCount',
+        'tabIndiciCount',
+        'tabGraficiPatrimonialiCount',
+        'tabGraficiContoCount'
+    ];
+
+    badgeIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.textContent = count;
+    });
+
+    // Aggiorniamo anche i contatori nella barra di selezione per coerenza
+    const combinationsEl = document.getElementById('totalCombinations');
+    if (combinationsEl) combinationsEl.textContent = count;
+
+    const activeCompaniesEl = document.getElementById('statActiveCompanies');
+    if (activeCompaniesEl) activeCompaniesEl.textContent = selectedCompanies.length;
+}
+
+function updateComparisonStats() {
+    const statsContainer = document.getElementById('comparisonStats');
+    if (selectedCompanies.length === 0 || selectedYears.length === 0) {
+        statsContainer.innerHTML = '<span style="color: #6b7280; font-style: italic;">Seleziona aziende e anni per vedere le statistiche</span>';
+        return;
+    }
+
+    const count = selectedCompanies.length * selectedYears.length;
+    let text = '';
+
+    if (count === 1) {
+        text = '1 Bilancio selezionato';
+    } else {
+        text = `${count} Bilanci selezionati`;
+    }
+
+    statsContainer.innerHTML = `
+        <span style="font-weight: 600; color: #2563eb;">${text}</span>
+    `;
+}
+
+function updateCompaniesList() {
+    const container = document.getElementById('companiesList');
+    container.innerHTML = '';
+
+    const filteredCompanies = companies.filter(c =>
+        companyFilterText === '' ||
+        c.nome.toLowerCase().includes(companyFilterText) ||
+        c.ragioneSociale.toLowerCase().includes(companyFilterText)
+    );
+
+    if (filteredCompanies.length === 0) {
+        container.innerHTML = '<div style="padding: 1rem; text-align: center; color: #9ca3af; grid-column: 1/-1;">Nessuna azienda trovata</div>';
+        return;
+    }
+
+    filteredCompanies.forEach(c => {
+        const isSelected = selectedCompanies.some(sc => sc == c.id);
+        const hasYearSelected = selectedYears.some(sy => sy == c.anno);
+        // Note: In original app year selection was coupled with company?
+        // The original logic checked `selectedYears.includes(c.anno)`.
+        // If we select a company, we typically select its year too in this app context.
+
+        const card = document.createElement('div');
+        card.className = `company-card ${isSelected ? 'selected' : ''}`;
+        card.onclick = () => {
+            toggleCompanySelection(c.id);
+            // Auto-select year if not selected?
+            if (!selectedYears.includes(c.anno)) {
+                toggleYearSelection(c.anno);
+            }
+        };
+
+        // Use strict HTML structure matching original CSS selectors (.company-card h3, .company-card p)
+        card.innerHTML = `
+            ${isSelected ? '<div class="company-badge">✓</div>' : ''}
+            <h3>${c.nome}</h3>
+            <p>${c.ragioneSociale}</p>
+            <p style="font-size: 0.75rem; margin-top: 0.5rem;" class="${hasYearSelected ? 'text-green' : 'text-red'}">
+                📅 Anno: ${c.anno} ${hasYearSelected ? '✓' : '✗'}
+            </p>
+            <div class="company-actions">
+                <button class="btn btn-sm btn-danger" onclick="event.stopPropagation(); deleteCompany('${c.id}', event)" title="Elimina">
+                    Elimina
+                </button>
+                ${!isSelected ? `
+                    <button class="btn btn-sm btn-outline" onclick="event.stopPropagation(); toggleCompanySelection('${c.id}'); if(!selectedYears.some(y => y == ${c.anno})) toggleYearSelection(${c.anno});">
+                        Seleziona
+                    </button>
+                ` : `
+                    <button class="btn btn-sm btn-warning" onclick="event.stopPropagation(); toggleCompanySelection('${c.id}');">
+                        Deseleziona
+                    </button>
+                `}
+            </div>
+        `;
+        container.appendChild(card);
+    });
+
+    // Aggiorna contatore
+    const visibleCount = document.getElementById('visibleCompaniesCount');
+    if (visibleCount) visibleCount.textContent = filteredCompanies.length;
+}
+
+function updateYearsList() {
+    const container = document.getElementById('yearsList');
+    container.innerHTML = '';
+
+    // Ottieni anni univoci
+    const allYears = [...new Set(companies.map(c => c.anno))].sort((a, b) => b - a);
+
+    const displayYears = allYears.filter(year =>
+        yearFilterText === '' || year.toString().includes(yearFilterText)
+    );
+
+    if (displayYears.length === 0) {
+        container.innerHTML = '<div style="padding: 0.5rem; text-align: center; color: #9ca3af;">Nessun anno trovato</div>';
+        return;
+    }
+
+    displayYears.forEach(year => {
+        const isSelected = selectedYears.some(sy => sy == year);
+        // Usa struttura pulsante originale per matchare .year-btn
+        const btn = document.createElement('button');
+        btn.className = `year-btn ${isSelected ? 'selected' : ''}`;
+        btn.onclick = () => toggleYearSelection(year);
+
+        // Conta quante aziende hanno questo anno
+        const count = companies.filter(c => c.anno === year).length;
+
+        btn.innerHTML = `
+            ${year}
+            <span class="year-count">${count}</span>
+        `;
+        container.appendChild(btn);
+    });
+
+    const visibleCount = document.getElementById('visibleYearsCount');
+    if (visibleCount) visibleCount.textContent = displayYears.length;
+}
+
+function addCompany(name) {
+    // Funzione placeholder, l'aggiunta avviene tramite import XBRL
+    showStatus('Usa il pulsante "Importa XBRL" per aggiungere aziende', 'info');
+}
+
+function deleteCompany(companyId, event) {
+    if (event) event.stopPropagation();
+
+    // Converte ID in stringa/numero a seconda di come è salvato. 
+    // In xbrl.js l'ID è generato come numero ma passato come stringa o numero.
+    // Facciamo loose comparison o convertiamo.
+    const id = parseFloat(companyId);
+
+    const company = companies.find(c => c.id == id);
+    if (!company) return;
+
+    if (confirm(`Sei sicuro di voler eliminare "${company.nome} (${company.anno})"?`)) {
+        // Elimina dal DB se il modulo è disponibile
+        if (window.dbModule) {
+            window.dbModule.deleteCompany(company.id).catch(err => console.error("Errore eliminazione DB:", err));
+        }
+
+        companies = companies.filter(c => String(c.id) !== String(id));
+        selectedCompanies = selectedCompanies.filter(cid => String(cid) !== String(id));
+
+        updateUI();
+        showStatus(`Azienda eliminata`, 'success');
+
+        if (companies.length === 0) {
+            const sc = document.getElementById('selectionControls');
+            const as = document.getElementById('analysisSection');
+            const es = document.getElementById('emptyState');
+            if (sc) sc.classList.add('hidden');
+            if (as) as.classList.add('hidden');
+            if (es) es.classList.remove('hidden');
+        }
+    }
+}
+
+
+// --- Analysis & Table Generation ---
+
+// Helper per calcolare aggregati CE e alias + SP Metrics
+function calculateMetrics(companies) {
+    if (!window.contoEconomicoStruttura) return;
+
+    companies.forEach(c => {
+        const ce = c.contoEconomico;
+        const sp = c.statoPatrimoniale;
+        if (!ce || !sp) return;
+
+        // --- Helper per somma ricorsiva ---
+        const sumItem = (dataObj, item) => {
+            // Se abbiamo già il valore per questa chiave specifica, lo usiamo
+            if (dataObj[item.key] !== undefined && dataObj[item.key] !== 0) return dataObj[item.key];
+
+            if (item.subItems && item.subItems.length > 0) {
+                let sum = 0;
+                item.subItems.forEach(sub => {
+                    // CRITICO: non sommare i figli che sono a loro volta dei "Totali" o "GrandTotal"
+                    // perché includerebbero già i valori dei fratelli (double counting)
+                    if (!sub.isTotal && !sub.isGrandTotal) {
+                        sum += sumItem(dataObj, sub);
+                    }
+                });
+
+                // Salva il calcolato solo se non avevamo nulla
+                if (sum !== 0 && (dataObj[item.key] === undefined || dataObj[item.key] === 0)) {
+                    dataObj[item.key] = sum;
+                }
+                return sum;
+            }
+            return 0;
+        };
+
+        // ==========================================
+        // 1. CONTO ECONOMICO (CE)
+        // ==========================================
+
+        // --- Calcola Totali A e B ---
+        const gruppoA = contoEconomicoStruttura.voci.find(v => v.key.startsWith('Valore della produzione'));
+        const gruppoB = contoEconomicoStruttura.voci.find(v => v.key.startsWith('Costi della produzione'));
+
+        let valA = sumItem(ce, gruppoA || { subItems: [] });
+        let valB = sumItem(ce, gruppoB || { subItems: [] });
+
+        // --- Calcola Differenza A - B ---
+        const diffKey = 'Differenza tra valore e costi della produzione';
+        if (ce[diffKey] === undefined || ce[diffKey] === 0) {
+            ce[diffKey] = valA - valB;
+        }
+
+        // --- Alias per Panoramica (Short Keys) - AGGRESSIVE SEARCH ---
+        if (!ce['Totale Valore Produzione']) ce['Totale Valore Produzione'] = valA;
+
+        // Helper per fuzzy search avanzata (cerca per snippet, per numero riga o per regex)
+        const findFuzzy = (obj, snippet, rowId = null) => {
+            const keys = Object.keys(obj);
+
+            // 1. Prova con snippet esatto (case insensitive)
+            let key = keys.find(k => k.toLowerCase().includes(snippet.toLowerCase()) && obj[k] !== 0);
+            if (key) return obj[key];
+
+            // 2. Prova con identificatore di riga (es. "1)", "IX)", "CII")
+            if (rowId) {
+                const rowRegex = new RegExp(`^[\\s]*${rowId}[\\)\\.\\s]+`, 'i');
+                key = keys.find(k => rowRegex.test(k) && obj[k] !== 0);
+                if (key) return obj[key];
+
+                // Prova anche se lo trova ovunque nel nome (a volte i parser puliscono male)
+                key = keys.find(k => k.includes(rowId) && obj[k] !== 0);
+                if (key) return obj[key];
+            }
+
+            return 0;
+        };
+
+        // --- CASCADING LOOKUP PER METRICHE CORE ---
+
+        // 1. Ricavi (Riga 1 o 2 CE - Ricavi delle vendite e delle prestazioni)
+        // Solitamente A.1 o Riga 1 o Riga 2 a seconda del formato.
+        if (!ce['Ricavi delle Vendite'] || ce['Ricavi delle Vendite'] === 0) {
+            ce['Ricavi delle Vendite'] =
+                ce['Ricavi delle vendite e delle prestazioni'] ||
+                findFuzzy(ce, 'ricavi delle vendite', '1') ||
+                findFuzzy(ce, 'ricavi delle vendite', '2') ||
+                findFuzzy(ce, 'fatturato') ||
+                findFuzzy(ce, 'ricavi', 'A1') ||
+                findFuzzy(ce, 'vendite', '1');
+        }
+
+        // 2. Utile (Riga 21 o 81 CE - Utile (perdita) dell'esercizio)
+        if (!ce['Utile/Perdita Esercizio'] || ce['Utile/Perdita Esercizio'] === 0) {
+            let utileVal = ce['Utile (perdita) dell\'esercizio'] ||
+                findFuzzy(ce, 'utile (perdita)', '21') ||
+                findFuzzy(ce, 'utile (perdita)', '81');
+
+            // Formula Check: Se ancora zero, prova a calcolarlo (Risultato - Imposte)
+            if (utileVal === 0) {
+                const anteImposte = ce['Risultato prima delle imposte'] || findFuzzy(ce, 'prima delle imposte') || 0;
+                const imposte = ce['Imposte sul reddito'] || findFuzzy(ce, 'imposte', '20') || 0;
+                if (anteImposte !== 0) {
+                    utileVal = anteImposte - imposte;
+                }
+            }
+
+            ce['Utile/Perdita Esercizio'] = utileVal || findFuzzy(ce, 'risultato netto');
+        }
+
+        // 3. EBITDA (Righe 30 + 20 + 26)
+        // 30: Differenza tra valore e costi (EBIT) - Spesso Riga 30 o A-B
+        // 20: Ammortamenti e svalutazioni - Spesso Riga 20 o B.10
+        // 26: Accantonamenti per rischi - Spesso Riga 26 o B.12
+        const ebit = ce['Differenza tra valore e costi della produzione'] || findFuzzy(ce, 'differenza tra valore e costi', '30') || findFuzzy(ce, 'differenza tra valore e costi', 'A-B') || 0;
+        const ammortamenti = ce['Ammortamenti e svalutazioni'] || findFuzzy(ce, 'ammortamenti', '20') || findFuzzy(ce, 'ammortamenti', '10') || 0;
+        const accantonamenti = ce['Accantonamenti per rischi'] || findFuzzy(ce, 'accantonamenti', '26') || findFuzzy(ce, 'accantonamenti', '12') || 0;
+
+        ce['EBITDA'] = ebit + ammortamenti + accantonamenti;
+        if (ce['EBITDA'] === 0) {
+            ce['EBITDA'] = findFuzzy(ce, 'ebitda') || findFuzzy(ce, 'margine operativo lordo') || findFuzzy(ce, 'mol');
+        }
+
+        // 4. Crediti (Riga 44 SP - Crediti attivo circolante)
+        if (!sp['Totale crediti'] || sp['Totale crediti'] === 0) {
+            sp['Totale crediti'] =
+                sp['Crediti attivo circolante'] ||
+                findFuzzy(sp, 'crediti attivo circolante', '44') ||
+                findFuzzy(sp, 'crediti attivo circolante', 'CII') ||
+                findFuzzy(sp, 'crediti', 'C.II');
+
+            // Fallback: se ancora zero, prova a sommare i sottostanti
+            if (!sp['Totale crediti'] || sp['Totale crediti'] === 0) {
+                const creditiKeys = Object.keys(sp).filter(k => k.toLowerCase().includes('crediti') && sp[k] !== 0);
+                if (creditiKeys.length > 0) {
+                    // Se troviamo "Crediti verso clienti" e "Crediti verso altri", sommiamoli
+                    let sum = 0;
+                    creditiKeys.forEach(k => {
+                        // Evitiamo di sommare totali di gruppo se siamo già nel fallback
+                        if (!k.toLowerCase().includes('totale') && !k.toLowerCase().includes('fondo')) {
+                            sum += sp[k];
+                        }
+                    });
+                    sp['Totale crediti'] = sum;
+                }
+            }
+        }
+
+        // --- ALTRI ALIAS E TOTALI ---
+        if (!ce['Totale Valore Produzione']) ce['Totale Valore Produzione'] = valA || findFuzzy(ce, 'valore della produzione', 'A');
+
+        // Costi (Utility)
+        if (!ce['Costi per Materie Prime']) ce['Costi per Materie Prime'] = ce['Per materie prime, sussidiarie, di consumo e di merci'] || findFuzzy(ce, 'materie prime', '6');
+        if (!ce['Costi per Servizi']) ce['Costi per Servizi'] = ce['Per servizi'] || findFuzzy(ce, 'servizi', '7');
+        if (!ce['Costi Personale - Stipendi']) ce['Costi Personale - Stipendi'] = ce['Salari e stipendi'] || findFuzzy(ce, 'salari e stipendi', 'a');
+
+        // SP Totals
+        if (!sp['Totale Immobilizzazioni']) sp['Totale Immobilizzazioni'] = sp['Immobilizzazioni'] || findFuzzy(sp, 'immobilizzazioni', 'B');
+        if (!sp['Totale debiti']) sp['Totale debiti'] = sp['Debiti'] || findFuzzy(sp, 'debiti', 'D');
+        if (!sp['Disponibilità liquide']) sp['Disponibilità liquide'] = sp['Disponibilità liquide'] || findFuzzy(sp, 'disponibilità liquide', 'CIV');
+        if (!sp['Totale Rimanenze']) sp['Totale Rimanenze'] = sp['Rimanenze'] || findFuzzy(sp, 'rimanenze', 'CI');
+        if (!sp['Totale patrimonio netto']) sp['Totale patrimonio netto'] = sp['Patrimonio netto'] || findFuzzy(sp, 'patrimonio netto', 'A');
+
+    });
+
+
+
+}
+
+function updateUI() {
+    // Gestione Empty State e Debug Button (Updated)
+    const emptyState = document.getElementById('emptyState');
+    const analysisSection = document.getElementById('analysisSection');
+    const selectionControls = document.getElementById('selectionControls');
+
+    // Remove existing debug btn if any
+    const oldBtn = document.getElementById('btnDebugKeys');
+    if (oldBtn) oldBtn.remove();
+
+    if (companies.length > 0) {
+        // --- AUTO-SELECTION: If nothing selected, select ALL ---
+        if (selectedCompanies.length === 0) {
+            selectedCompanies = companies.map(c => c.id);
+        }
+        if (selectedYears.length === 0) {
+            // Select all available years
+            const allYears = [...new Set(companies.map(c => c.anno))];
+            selectedYears = allYears;
+        }
+
+        if (emptyState) emptyState.classList.add('hidden');
+        if (selectionControls) selectionControls.classList.remove('hidden');
+
+        // Aggiungi bottone debug vicino ai controlli di selezione
+        if (selectionControls) {
+            const debugBtn = document.createElement('button');
+            debugBtn.id = 'btnDebugKeys';
+            debugBtn.className = 'btn btn-secondary btn-sm';
+            debugBtn.style.marginTop = '10px';
+            debugBtn.innerHTML = '🐞 Debug Dati';
+            debugBtn.onclick = () => {
+                if (companies.length > 0) {
+                    const c = companies[0];
+                    const ce = c.contoEconomico;
+                    const sp = c.statoPatrimoniale;
+
+                    debugBtn.onclick = () => {
+                        if (companies.length > 0) {
+                            const c = companies[0];
+                            const ce = c.contoEconomico;
+                            const sp = c.statoPatrimoniale;
+
+                            let report = `🔎 DEEP DIAGNOSTIC - ${c.nome} (${c.anno})\n`;
+                            report += "========================================\n\n";
+
+                            const valA = ce['Valore della produzione'] || ce['Totale valore della produzione'] || 0;
+                            const ricavi = ce['Ricavi delle Vendite'] || 0;
+                            report += `[A] VALORE PRODUZIONE: ${valA.toLocaleString('it-IT')}\n`;
+                            report += `    ├─ Ricavi core (A1): ${ricavi.toLocaleString('it-IT')}\n`;
+                            report += `    └─ Altri proventi: ${(valA - ricavi).toLocaleString('it-IT')}\n\n`;
+
+                            const valB = ce['Costi della produzione'] || ce['Totale costi della produzione'] || 0;
+                            report += `[B] COSTI PRODUZIONE: ${valB.toLocaleString('it-IT')}\n\n`;
+
+                            const ebit = ce['Differenza tra valore e costi della produzione'] || (valA - valB);
+                            report += `[EBIT] (A-B): ${ebit.toLocaleString('it-IT')}\n`;
+
+                            const amm = ce['Ammortamenti e svalutazioni'] || 0;
+                            const acc = ce['Accantonamenti per rischi'] || 0;
+                            const ebitda = ce['EBITDA'] || 0;
+                            report += `[EBITDA]: ${ebitda.toLocaleString('it-IT')}\n`;
+                            report += `    ├─ EBIT: ${ebit.toLocaleString('it-IT')}\n`;
+                            report += `    ├─ Amm/Svalutazioni: ${amm.toLocaleString('it-IT')}\n`;
+                            report += `    └─ Accantonamenti: ${acc.toLocaleString('it-IT')}\n\n`;
+
+                            const utile = ce['Utile/Perdita Esercizio'] || 0;
+                            const ante = ce['Risultato prima delle imposte'] || 0;
+                            const imp = ce['Imposte sul reddito'] || 0;
+                            report += `[UTILE NETTO]: ${utile.toLocaleString('it-IT')}\n`;
+                            report += `    ├─ Ante Imposte: ${ante.toLocaleString('it-IT')}\n`;
+                            report += `    └─ Imposte: ${imp.toLocaleString('it-IT')}\n`;
+
+                            report += "\n--- TOP 10 VOCI RILEVATE ---\n";
+                            const entries = Object.entries({ ...ce, ...sp })
+                                .filter(([k, v]) => v !== 0 && typeof v === 'number')
+                                .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1]))
+                                .slice(0, 10)
+                                .map(([k, v]) => `${k}: ${v.toLocaleString('it-IT')}`);
+
+                            alert(report + entries.join('\n'));
+                        } else {
+                            alert("Nessuna azienda caricata");
+                        }
+                    };
+                    selectionControls.appendChild(debugBtn);
+                }
+
+                const hasSelection = selectedCompanies.length > 0 && selectedYears.length > 0;
+                if (hasSelection && analysisSection) {
+                    analysisSection.classList.remove('hidden');
+                }
+            } else {
+                if (emptyState) emptyState.classList.remove('hidden');
+                if (selectionControls) selectionControls.classList.add('hidden');
+                if (analysisSection) analysisSection.classList.add('hidden');
+            }
+
+            updateCompaniesList();
+            updateYearsList();
+            updateAnalysis();
+            updateSelectionInfo();
+        }
+
+        function updateAnalysis() {
+            // --- AUTO-SELECTION & DIAGNOSTIC ---
+            if (companies.length > 0) {
+                if (selectedCompanies.length === 0) selectedCompanies = companies.map(c => c.id);
+                if (selectedYears.length === 0) selectedYears = [...new Set(companies.map(c => c.anno))];
+            }
+
+            // Filtra le aziende in base alla selezione
+            let filteredCompanies = companies.filter(c =>
+                selectedCompanies.some(sc => sc == c.id) &&
+                selectedYears.some(sy => sy == c.anno)
+            );
+
+            // FAILSAFE: Se il filtro uccide tutto (magari per tipi diversi stringa/numero), mostra TUTTO
+            if (filteredCompanies.length === 0 && companies.length > 0) {
+                console.warn("Filtro ha restituito 0 aziende. Attivo FAILSAFE: mostro tutto.");
+                filteredCompanies = companies;
+            }
+
+            if (filteredCompanies.length === 0) {
+                document.getElementById('analysisSection').classList.add('hidden');
+                return;
+            }
+
+            document.getElementById('analysisSection').classList.remove('hidden');
+
+            // SAFEGUARD: Run metric calculation 
+            try {
+                calculateMetrics(filteredCompanies);
+            } catch (e) {
+                console.error("Critical Error in calculateMetrics:", e);
+            }
+
+            updatePanoramica(filteredCompanies);
+            updatePatrimoniale(filteredCompanies);
+            updateEconomico(filteredCompanies);
+            updateIndici(filteredCompanies);
+
+            try {
+                updatePatrimonialeGrafici();
+                updateContoEconomicoGrafici();
+            } catch (e) {
+                console.error("Error updating charts:", e);
+            }
+        }
+
+        function updatePanoramica(companies) {
+            const container = document.getElementById('panoramicaContent');
+            if (!container) return;
+
+            if (companies.length === 0) {
+                container.innerHTML = '<div class="alert alert-info">Nessuna azienda selezionata.</div>';
+                return;
+            }
+
+            container.innerHTML = companies.map(c => {
+                const totaleAttivo = c.statoPatrimoniale['Totale attivo'] || 1;
+                const totaleProduzione = c.contoEconomico['Totale Valore Produzione'] || 1;
+
+                // Valori con check esplicito
+                const ricaviVendite = c.contoEconomico['Ricavi delle Vendite'] || 0;
+                const ebitda = c.contoEconomico['EBITDA'] || 0;
+                const utileNetto = c.contoEconomico['Utile/Perdita Esercizio'] || 0;
+
+                const patrimonioNetto = c.statoPatrimoniale['Totale patrimonio netto'] || 0;
+                const debitiTotali = c.statoPatrimoniale['Totale debiti'] || 0;
+                const immobilizzazioni = c.statoPatrimoniale['Totale Immobilizzazioni'] || 0;
+                const disponibilitaLiquide = c.statoPatrimoniale['Disponibilità liquide'] || 0;
+                const rimanenze = c.statoPatrimoniale['Totale Rimanenze'] || 0;
+                const crediti = c.statoPatrimoniale['Totale crediti'] || 0;
+
+                // Check Critico: Se tutto è zero, mostra avviso Import
+                const isDataMissing = (totaleProduzione === 1 && ebitda === 0 && utileNetto === 0);
+
+                // Helper: formatta o mostra "N/D"
+                const fmt = (val, isEur = true) => {
+                    if (val === undefined || val === null) return '<span style="color: #9ca3af; font-style: italic;">N/D</span>';
+                    if (val === 0) return (isEur ? '€ ' : '') + '0';
+                    return (isEur ? '€ ' : '') + val.toLocaleString('it-IT');
+                };
+
+                // Calcolo percentuali
+                const percRicaviProduzione = totaleProduzione > 0 ? ((ricaviVendite / totaleProduzione) * 100).toFixed(1) : '0.0';
+                const percEbitdaProduzione = totaleProduzione > 0 ? ((ebitda / totaleProduzione) * 100).toFixed(1) : '0.0';
+                const percPatrimonioAttivo = ((patrimonioNetto / totaleAttivo) * 100).toFixed(1);
+                const percDebitiAttivo = ((debitiTotali / totaleAttivo) * 100).toFixed(1);
+                const percImmobilizzazioniAttivo = ((immobilizzazioni / totaleAttivo) * 100).toFixed(1);
+                const percDisponibilitaAttivo = ((disponibilitaLiquide / totaleAttivo) * 100).toFixed(1);
+                const percRimanenzeAttivo = ((rimanenze / totaleAttivo) * 100).toFixed(1);
+                const percCreditiAttivo = ((crediti / totaleAttivo) * 100).toFixed(1);
+
+                // Helper per label consistenti
+                const labelStyle = "font-size: 0.75rem; color: #4b5563; font-weight: bold; min-height: 2.5em; display: flex; align-items: center;";
+                const cardBg = "background-color: white; border: 1px solid #e5e7eb; border-radius: 0.5rem; padding: 1.5rem; margin-bottom: 2rem;";
+
+                let warningHtml = '';
+                if (isDataMissing) {
+                    warningHtml = `
+                <div style="background-color: #fff7ed; border-left: 4px solid #f97316; padding: 1rem; margin-bottom: 1rem; border-radius: 0.25rem;">
+                    <h5 style="color: #c2410c; margin-bottom: 0.5rem; font-weight: bold;">⚠️ Dati Finanziari Principali Non Rilevati</h5>
+                    <p style="font-size: 0.875rem; color: #9a3412;">
+                        Non siamo riusciti a trovare <strong>Valore della Produzione</strong>, <strong>EBITDA</strong> o <strong>Utile</strong> per questa azienda.
+                        <br>Potrebbero avere nomi diversi nel tuo file, o essere pari a zero.
+                        <br>👉 Usa il pulsante <strong>🐞 Debug Dati</strong> in alto per vedere cosa è stato importato.
+                    </p>
+                </div>
+            `;
+                }
+
+                return `
+            <div style="${cardBg}">
+                <h4 style="font-weight: bold; margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center;">
+                    <span>${c.nome} (${c.anno})</span>
+                    <span style="font-size: 0.875rem; color: #6b7280;">ID: ${c.id.toString().slice(-6)}</span>
+                </h4>
+                
+                ${warningHtml}
+
+                <!-- Riga 1: RICAVI, EBITDA, REDDITIVITÀ, PATRIMONIO NETTO -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1rem;">
+                    <!-- VALORE DELLA PRODUZIONE -->
+                    <div style="background-color: #dbeafe; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #2563eb; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">VALORE DELLA PRODUZIONE</div>
+                        <p style="font-size: 1.5rem; font-weight: bold; color: #2563eb;">${fmt(totaleProduzione)}</p>
+                        <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem;">
+                            Rilevato come parametro di crescita core
+                        </p>
+                    </div>
+                    
+                    <!-- EBITDA -->
+                    <div style="background-color: #dcfce7; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #16a34a; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">EBITDA</div>
+                        <p style="font-size: 1.5rem; font-weight: bold; color: #16a34a;">${fmt(ebitda)}</p>
+                        <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem;">
+                            ${percEbitdaProduzione}% sul Valore Produzione
+                        </p>
+                    </div>
+                    
+                    <!-- REDDITIVITÀ -->
+                    <div style="background-color: #fef3c7; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #d97706; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">REDDITIVITÀ (Utile Netto)</div>
+                        <p style="font-size: 1.5rem; font-weight: bold; color: #d97706;">${fmt(utileNetto)}</p>
+                        <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem;">
+                            ${((utileNetto / (totaleProduzione || 1)) * 100).toFixed(2)}% margine netto
+                        </p>
+                    </div>
+                    
+                    <!-- PATRIMONIO NETTO -->
+                    <div style="background-color: #f3e8ff; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #9333ea; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                         <div style="${labelStyle}">PATRIMONIO NETTO</div>
+                         <p style="font-size: 1.5rem; font-weight: bold; color: #9333ea;">${fmt(patrimonioNetto)}</p>
+                         <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem;">
+                             ${percPatrimonioAttivo}% sul Totale Attivo
+                         </p>
+                    </div>
+                </div>
+
+                <!-- Riga 2: DEBITI, IMMOBILIZZAZIONI, LIQUIDITÀ -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem; margin-bottom: 1rem;">
+                    <!-- DEBITI -->
+                    <div style="background-color: #fee2e2; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #dc2626; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">DEBITI TOTALI</div>
+                        <p style="font-size: 1.25rem; font-weight: bold; color: #dc2626;">${fmt(debitiTotali)}</p>
+                         <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; text-align:right;">
+                             ${percDebitiAttivo}% su Attivo
+                         </p>
+                    </div>
+                    
+                    <!-- IMMOBILIZZAZIONI -->
+                    <div style="background-color: #eff6ff; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #2563eb; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">IMMOBILIZZAZIONI</div>
+                        <p style="font-size: 1.25rem; font-weight: bold; color: #2563eb;">${fmt(immobilizzazioni)}</p>
+                         <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; text-align:right;">
+                             ${percImmobilizzazioniAttivo}% su Attivo
+                         </p>
+                    </div>
+                    
+                    <!-- LIQUIDITÀ -->
+                    <div style="background-color: #ecfdf5; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #10b981; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">DISPONIBILITÀ LIQUIDE</div>
+                        <p style="font-size: 1.25rem; font-weight: bold; color: #059669;">${fmt(disponibilitaLiquide)}</p>
+                         <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; text-align:right;">
+                             ${percDisponibilitaAttivo}% su Attivo
+                         </p>
+                    </div>
+                </div>
+                
+                 <!-- Riga 3: RIMANENZE, CREDITI, TOTALE ATTIVO -->
+                <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 1rem;">
+                    <!-- RIMANENZE -->
+                    <div style="background-color: #fef9c3; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #eab308; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">RIMANENZE</div>
+                        <p style="font-size: 1.25rem; font-weight: bold; color: #ca8a04;">${fmt(rimanenze)}</p>
+                         <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; text-align:right;">
+                             ${percRimanenzeAttivo}% su Attivo
+                         </p>
+                    </div>
+                    
+                    <!-- CREDITI -->
+                    <div style="background-color: #f5f3ff; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #7c3aed; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">CREDITI</div>
+                        <p style="font-size: 1.25rem; font-weight: bold; color: #7c3aed;">${fmt(crediti)}</p>
+                         <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; text-align:right;">
+                             ${percCreditiAttivo}% su Attivo
+                         </p>
+                    </div>
+                    
+                    <!-- TOTALE ATTIVO -->
+                     <div style="background-color: #f3f4f6; padding: 1rem; border-radius: 0.5rem; border-left: 3px solid #4b5563; display:flex; flex-direction:column; justify-content:space-between; height:100%;">
+                        <div style="${labelStyle}">TOTALE ATTIVO</div>
+                        <p style="font-size: 1.25rem; font-weight: bold; color: #1f2937;">${fmt(totaleAttivo)}</p>
+                         <p style="font-size: 0.75rem; color: #6b7280; margin-top: 0.25rem; text-align:right;">
+                             100%
+                         </p>
+                    </div>
+                </div>
+            </div>
+        `;
+            }).join('');
+        }
+
+        function updatePatrimoniale(filteredCompanies) {
+            let container = document.getElementById('patrimonialContent');
+            if (!container) {
+                const body = document.getElementById('statoPatrimonialeBody');
+                if (body) {
+                    const parent = body.closest('.tab-content') || body.parentElement.parentElement.parentElement;
+                    let contentDiv = parent.querySelector('#patrimonialContent');
+                    if (!contentDiv) {
+                        parent.innerHTML = '<h3>Stato Patrimoniale (€)</h3><div id="patrimonialContent" style="overflow-x: auto;"></div>';
+                        container = document.getElementById('patrimonialContent');
+                    } else {
+                        container = contentDiv;
+                    }
+                } else {
+                    return;
+                }
+            }
+
+            // --- 1. Calcolo Somme Ricorsivo ---
+            function calculateItemTotal(data, item) {
+                // Se è una foglia, restituisci il valore
+                if (!item.subItems || item.subItems.length === 0) {
+                    return data[item.key] || 0;
+                }
+
+                let sum = 0;
+                item.subItems.forEach(sub => {
+                    // CRITICO: Salta i figli che sono marcati come Totali per evitare conteggio doppio nel ricalcolo
+                    if (!sub.isTotal && !sub.isGrandTotal) {
+                        sum += calculateItemTotal(data, sub);
+                    }
+                });
+
+                // Solo se il valore attuale è 0 o non presente, usiamo la somma dei dettagli.
+                if (data[item.key] === undefined || data[item.key] === 0) {
+                    data[item.key] = sum;
+                }
+
+                return data[item.key] || 0;
+            }
+
+            filteredCompanies.forEach(c => {
+                if (c.statoPatrimoniale) {
+                    statoPatrimonialeVoci.attivo.voci.forEach(item => calculateItemTotal(c.statoPatrimoniale, item));
+                    statoPatrimonialeVoci.passivo.voci.forEach(item => calculateItemTotal(c.statoPatrimoniale, item));
+                }
+            });
+
+            // --- 2. Generazione HTML Piatto (Flat Table) ---
+            const vociTabella = statoPatrimonialeVoci.attivo.voci.concat(statoPatrimonialeVoci.passivo.voci);
+
+            let tableHTML = `
+        <table class="table-blue" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db; font-size: 0.875rem;">
+            <thead>
+                <tr>
+                    <th style="width: 50px; padding: 0.75rem; text-align: center; font-weight: bold; color: #1f2937; background-color: #dbeafe; border-bottom: 2px solid #e5e7eb;">#</th>
+                    <th style="min-width: 400px; padding: 0.75rem; text-align: left; font-weight: bold; color: #1f2937; background-color: #dbeafe; border-bottom: 2px solid #e5e7eb;">Voce</th>
+                    ${filteredCompanies.map(c => `
+                        <th style="min-width: 150px; padding: 0.75rem; text-align: center; font-weight: bold; color: #1f2937; background-color: #dbeafe; border-bottom: 2px solid #e5e7eb;">
+                            <div style="font-size: 0.9rem;">${c.nome}</div>
+                            <div style="font-size: 0.8rem; font-weight: bold; color: #dc2626; margin-top: 2px;">${c.anno}</div>
+                        </th>
+                        <th style="min-width: 100px; background-color: #93c5fd; padding: 0.75rem; text-align: center; font-weight: bold; color: #1f2937; border-bottom: 2px solid #e5e7eb;">%</th>
+                    `).join('')}
+                </tr>
+            </thead>
+            <tbody>`;
+
+            let rowCounter = 0;
+            // Funzione ricorsiva che non crea tabelle annidate ma righe sequenziali
+            function createRows(voci, level = 0, parentId = null) {
+                let rows = '';
+
+                const levelColors = ['#172554', '#1d4ed8', '#374151', '#4b5563'];
+                const color = levelColors[Math.min(level, levelColors.length - 1)];
+
+                voci.forEach((voce, idx) => {
+                    const isTotal = voce.isTotal || false;
+                    const isGrandTotal = voce.isGrandTotal || false;
+                    const isExpandable = voce.expandable || (voce.subItems && voce.subItems.length > 0);
+
+                    // Genera ID unico sicuro
+                    const safeKey = voce.key.replace(/[^a-zA-Z0-9]/g, '_');
+                    const rowId = `row_${safeKey}_${Math.random().toString(36).substr(2, 5)}`;
+
+                    // Stili base
+                    const paddingLeft = level * 20 + 10;
+                    const fontWeight = isGrandTotal ? '800' : (isTotal ? '700' : (level === 0 ? '700' : (level === 1 ? '600' : '400')));
+                    const bgColor = isGrandTotal ? '#dbeafe' : (isTotal ? '#f3f4f6' : (level === 0 ? '#f9fafb' : 'white'));
+
+                    let finalColor = color;
+                    if (isGrandTotal) finalColor = '#1e3a8a';
+                    else if (isTotal) finalColor = '#1f2937';
+
+                    // Classe per gestire visibilità figli
+                    const childClass = parentId ? `child-of-${parentId}` : '';
+                    const displayStyle = parentId ? 'none' : 'table-row';
+
+                    rows += `
+                <tr class="${isTotal ? 'table-total' : ''} ${childClass}" id="${rowId}" style="background-color: ${bgColor}; border-bottom: 1px solid #e5e7eb; display: ${displayStyle};">
+                    <td style="padding: 0.75rem; text-align: center; color: #6b7280; font-size: 0.75rem; border-right: 1px solid #e5e7eb;">${++rowCounter}</td>
+                    <td style="font-weight: ${fontWeight}; color: ${finalColor}; font-size: ${level === 0 ? '0.95rem' : '0.875rem'}; padding: 0.75rem 0.5rem; padding-left: ${paddingLeft}px;">
+                        ${isExpandable ? `<button id="btn-${rowId}" onclick="toggleSubRows('${rowId}')" style="border: 1px solid #d1d5db; background: #f9fafb; padding: 0px 5px; border-radius: 3px; cursor: pointer; margin-right: 8px; width: 22px; height: 22px; line-height: 1; color: #4b5563;">+</button>` : ''}
+                        ${voce.label}
+                    </td>
+                    ${filteredCompanies.map(c => {
+                        const valore = c.statoPatrimoniale[voce.key] || 0;
+                        const totaleAttivo = c.statoPatrimoniale['Totale attivo'] || 1;
+                        const percentuale = totaleAttivo > 0 ? ((valore / totaleAttivo) * 100).toFixed(2) : '0.00';
+                        return `
+                            <td class="text-right" style="font-weight: ${fontWeight}; color: ${finalColor}; padding: 0.75rem 0.5rem; text-align: right; font-family: monospace;">
+                                ${valore.toLocaleString('it-IT')}
+                            </td>
+                            <td class="text-center" style="font-weight: ${fontWeight}; background-color: #f0f9ff; color: ${finalColor}; padding: 0.75rem 0.5rem; text-align: center; font-family: monospace;">
+                                ${percentuale}%
+                            </td>
+                        `;
+                    }).join('')}
+                </tr>`;
+
+                    // Ricorsione per flat structure
+                    if (isExpandable && voce.subItems) {
+                        rows += createRows(voce.subItems, level + 1, rowId);
+                    }
+                });
+
+                return rows;
+            }
+
+            tableHTML += createRows(vociTabella);
+            tableHTML += `</tbody></table>`;
+
+            container.innerHTML = tableHTML;
+        }
+
+        function updateEconomico(companies) {
+            const container = document.getElementById('economicoContent');
+            if (!container) return;
+
+            if (companies.length === 0) {
+                container.innerHTML = '<p class="text-center text-gray-500 py-8">Nessun dato disponibile.</p>';
+                return;
+            }
+
+            // Filtra aziende selezionate
+            const filteredCompanies = companies.filter(c => selectedCompanies.includes(c.id));
+            if (filteredCompanies.length === 0) {
+                container.innerHTML = '<p class="text-center text-gray-500 py-8">Seleziona almeno un\'azienda per visualizzare i dati.</p>';
+                return;
+            }
+
+            // Usa la struttura gerarchica definita in config.js
+            const vociTabella = contoEconomicoStruttura.voci;
+
+            let tableHTML = `
+        <table class="table-green" style="width: 100%; border-collapse: collapse; border: 1px solid #d1d5db; font-size: 0.875rem;">
+            <thead>
+                <tr>
+                    <th style="width: 50px; padding: 0.75rem; text-align: center; font-weight: bold; color: #064e3b; background-color: #d1fae5; border-bottom: 2px solid #a7f3d0;">#</th>
+                    <th style="min-width: 400px; padding: 0.75rem; text-align: left; font-weight: bold; color: #064e3b; background-color: #d1fae5; border-bottom: 2px solid #a7f3d0;">Voce</th>
+                    ${filteredCompanies.map(c => `
+                        <th style="min-width: 150px; padding: 0.75rem; text-align: center; font-weight: bold; color: #064e3b; background-color: #d1fae5; border-bottom: 2px solid #a7f3d0;">
+                            <div style="font-size: 0.9rem;">${c.nome}</div>
+                            <div style="font-size: 0.8rem; font-weight: bold; color: #dc2626; margin-top: 2px;">${c.anno}</div>
+                        </th>
+                        <th style="min-width: 100px; background-color: #6ee7b7; padding: 0.75rem; text-align: center; font-weight: bold; color: #064e3b; border-bottom: 2px solid #a7f3d0;">%</th>
+                    `).join('')}
+                </tr>
+            </thead>
+            <tbody>`;
+
+            let rowCounter = 0;
+            // Funzione ricorsiva per generare righe (simile a updatePatrimoniale ma con colori verdi)
+            function createRows(voci, level = 0, parentId = null) {
+                let rows = '';
+
+                voci.forEach((voce, idx) => {
+                    const isTotal = voce.isTotal || false;
+                    const isGrandTotal = voce.isGrandTotal || false;
+                    const isExpandable = voce.expandable || (voce.subItems && voce.subItems.length > 0);
+
+                    // Genera ID unico sicuro
+                    const safeKey = voce.key.replace(/[^a-zA-Z0-9]/g, '_');
+                    const rowId = `ce_row_${safeKey}_${Math.random().toString(36).substr(2, 5)}`;
+
+                    // Stili base
+                    const paddingLeft = level * 20 + 10;
+                    const fontWeight = isGrandTotal ? '800' : (isTotal ? '700' : (level === 0 ? '700' : (level === 1 ? '600' : '400')));
+                    const bgColor = isGrandTotal ? '#d1fae5' : (isTotal ? '#f0fdf4' : (level === 0 ? '#f9fafb' : 'white'));
+
+                    let finalColor = '#064e3b'; // Default text color
+
+                    // Classe per gestire visibilità figli
+                    const childClass = parentId ? `child-of-${parentId}` : '';
+                    const displayStyle = parentId ? 'none' : 'table-row';
+
+                    rows += `
+                <tr class="${isTotal ? 'table-total' : ''} ${childClass}" id="${rowId}" style="background-color: ${bgColor}; border-bottom: 1px solid #e5e7eb; display: ${displayStyle};">
+                    <td style="padding: 0.75rem; text-align: center; color: #6b7280; font-size: 0.75rem; border-right: 1px solid #e5e7eb;">${++rowCounter}</td>
+                    <td style="font-weight: ${fontWeight}; color: ${finalColor}; font-size: ${level === 0 ? '0.95rem' : '0.875rem'}; padding: 0.75rem 0.5rem; padding-left: ${paddingLeft}px;">
+                        ${isExpandable ? `<button id="btn-${rowId}" onclick="toggleSubRows('${rowId}')" style="border: 1px solid #d1d5db; background: #f9fafb; padding: 0px 5px; border-radius: 3px; cursor: pointer; margin-right: 8px; width: 22px; height: 22px; line-height: 1; color: #4b5563;">+</button>` : ''}
+                        ${voce.label}
+                    </td>
+                    ${filteredCompanies.map(c => {
+                        const valore = c.contoEconomico[voce.key] || 0;
+                        const valoreProduzione = c.contoEconomico['Totale valore della produzione'] || c.contoEconomico['Valore della produzione'] || 1; // Base per %
+                        // Se valoreProduzione è 0, previeni divisione per zero
+                        const percentuale = (valoreProduzione !== 0) ? ((valore / valoreProduzione) * 100).toFixed(2) : '0.00';
+
+                        return `
+                            <td class="text-right" style="font-weight: ${fontWeight}; color: ${finalColor}; padding: 0.75rem 0.5rem; text-align: right; font-family: monospace;">
+                                ${valore.toLocaleString('it-IT')}
+                            </td>
+                            <td class="text-center" style="font-weight: ${fontWeight}; background-color: #ecfdf5; color: ${finalColor}; padding: 0.75rem 0.5rem; text-align: center; font-family: monospace;">
+                                ${percentuale}%
+                            </td>
+                        `;
+                    }).join('')}
+                </tr>`;
+
+                    // Ricorsione per flat structure
+                    if (isExpandable && voce.subItems) {
+                        rows += createRows(voce.subItems, level + 1, rowId);
+                    }
+                });
+
+                return rows;
+            }
+
+            tableHTML += createRows(vociTabella);
+            tableHTML += `</tbody></table>`;
+
+            container.innerHTML = tableHTML;
+        }
+
+
+        function updateIndici(companies) {
+            console.log("updateIndici called with", companies.length, "companies");
+            const container = document.getElementById('indicesContent');
+
+            // Safety check for container
+            if (!container) {
+                console.warn("indicesContent container not found, skipping updateIndici");
+                return;
+            }
+
+            container.innerHTML = '';
+
+            // Helper to clear summary table if exists
+            const clearSummary = () => {
+                const tbody = document.querySelector('#indicesSummaryTable tbody');
+                if (tbody) tbody.innerHTML = '';
+            };
+
+            if (companies.length === 0) {
+                container.innerHTML = '<p class="text-center text-gray-500 py-8" style="grid-column: 1/-1;">Nessun dato disponibile.</p>';
+                clearSummary();
+                return;
+            }
+
+            // Removing redundant filtering. The passed 'companies' array is already filtered by updateAnalysis.
+            // The previous filtering used .includes() which is strict on types (string vs number) causing issues.
+            const filteredCompanies = companies;
+
+            // Update the Chart first (Priority)
+            try {
+                if (typeof updateIndicesChart === 'function') {
+                    updateIndicesChart();
+                }
+            } catch (e) {
+                console.error("Error updating indices chart:", e);
+            }
+
+            // Update Summary Table (New Feature)
+            try {
+                updateIndicesSummaryTable(filteredCompanies);
+            } catch (e) {
+                console.error("Error updating summary table:", e);
+            }
+
+            // Process each company for Cards (Detailed view)
+            filteredCompanies.forEach(company => {
+                try {
+                    // Calculate indices using the module
+                    if (!IndicesModule || typeof IndicesModule.calculate !== 'function') {
+                        console.error("IndicesModule not loaded or invalid");
+                        return;
+                    }
+                    const indices = IndicesModule.calculate(company);
+
+                    // Generate Card HTML
+                    const card = document.createElement('div');
+                    card.className = 'indices-card';
+                    card.style.cssText = 'background: white; border: 1px solid #e5e7eb; border-radius: 0.5rem; padding: 1.5rem; box-shadow: 0 1px 3px rgba(0,0,0,0.1);';
+
+                    let cardContent = `
+                <div style="border-bottom: 1px solid #e5e7eb; padding-bottom: 1rem; margin-bottom: 1rem; display: flex; justify-content: space-between; align-items: center;">
+                    <div>
+                        <h4 style="font-weight: bold; font-size: 1.1rem; color: #1f2937;">${company.nome}</h4>
+                        <span style="font-size: 0.875rem; color: #6b7280;">Anno: ${company.anno}</span>
+                    </div>
+                </div>
+                <div style="display: grid; gap: 1.5rem;">
+            `;
+
+                    // Iterating categories
+                    const categories = [
+                        { key: 'liquidita', label: 'Liquidità' },
+                        { key: 'solidita', label: 'Solidità' },
+                        { key: 'redditivita', label: 'Redditività' },
+                        { key: 'efficienza', label: 'Efficienza' }
+                    ];
+
+                    categories.forEach(cat => {
+                        const catIndices = indices[cat.key];
+                        if (!catIndices) return;
+
+                        cardContent += `<div class="indices-category">
+                    <h5 style="font-weight: 600; color: #374151; margin-bottom: 0.75rem; text-transform: uppercase; font-size: 0.75rem; letter-spacing: 0.05em; border-bottom: 2px solid #e5e7eb; padding-bottom: 0.25rem;">${cat.label}</h5>
+                    <div style="display: grid; gap: 0.75rem;">`;
+
+                        Object.keys(catIndices).forEach(idxKey => {
+                            const item = catIndices[idxKey];
+                            const rating = IndicesModule.getRating(idxKey, item.value);
+                            const formattedValue = item.format === 'percent' ? item.value.toFixed(2) + '%' : item.value.toFixed(2);
+                            const colorHex = rating.color === 'green' ? '#16a34a' : (rating.color === 'orange' ? '#d97706' : (rating.color === 'red' ? '#dc2626' : (rating.color === 'blue' ? '#2563eb' : '#4b5563')));
+
+                            // Tooltip with Formula
+                            const tooltip = item.formula ? `Formula: ${item.formula} | Rating: ${rating.text}` : `Rating: ${rating.text}`;
+
+                            cardContent += `
+                        <div style="display: flex; justify-content: space-between; align-items: center;" title="${tooltip}">
+                            <span style="font-size: 0.875rem; color: #4b5563; cursor: help; border-bottom: 1px dotted #9ca3af;">${item.label}</span>
+                            <div style="text-align: right;">
+                                <span style="font-weight: bold; font-family: monospace; font-size: 1rem; color: #1f2937;">${formattedValue}</span>
+                                <span style="display: inline-block; width: 8px; height: 8px; border-radius: 50%; background-color: ${colorHex}; margin-left: 6px;" title="${rating.text}"></span>
+                            </div>
+                        </div>
+                    `;
+                        });
+
+                        cardContent += `</div></div>`;
+                    });
+
+                    cardContent += `</div>`;
+                    card.innerHTML = cardContent;
+                    container.appendChild(card);
+                } catch (err) {
+                    console.error("Error calculating indices for company:", company.nome, err);
+                    // Optionally append an error card
+                    if (container) {
+                        const errCard = document.createElement('div');
+                        errCard.className = 'indices-card';
+                        errCard.innerHTML = `<p style="color:red">Errore calcolo indici per ${company.nome}</p>`;
+                        container.appendChild(errCard);
+                    }
+                }
+            });
+        }
+
+        function updateIndicesSummaryTable(companies) {
+            const tableTable = document.getElementById('indicesSummaryTable');
+            if (!tableTable) return;
+            const thead = tableTable.querySelector('thead tr');
+            const tbody = tableTable.querySelector('tbody');
+            if (!thead || !tbody) return;
+
+            // Define columns based on indices structure (flattened)
+            const columns = [
+                { key: 'roe', label: 'ROE', cat: 'redditivita' },
+                { key: 'roi', label: 'ROI', cat: 'redditivita' },
+                { key: 'ros', label: 'ROS', cat: 'redditivita' },
+                { key: 'ebitdaMargin', label: 'EBITDA %', cat: 'redditivita' },
+                { key: 'currentRatio', label: 'Current Ratio', cat: 'liquidita' },
+                { key: 'quickRatio', label: 'Quick Ratio', cat: 'liquidita' },
+                { key: 'debtEquityRatio', label: 'Debt/Equity', cat: 'solidita' },
+                { key: 'equityRatio', label: 'Autonomia Fin.', cat: 'solidita' },
+                { key: 'assetTurnover', label: 'Rot. Attivo', cat: 'efficienza' }
+            ];
+
+            // Build Header
+            thead.innerHTML = '<th>Azienda</th><th>Anno</th>';
+            columns.forEach(col => {
+                const th = document.createElement('th');
+                th.textContent = col.label;
+                thead.appendChild(th);
+            });
+
+            // Build Body
+            tbody.innerHTML = '';
+            companies.forEach(c => {
+                try {
+                    const row = document.createElement('tr');
+                    const indices = IndicesModule.calculate(c);
+
+                    row.innerHTML = `<td style="font-weight:bold;">${c.nome}</td><td>${c.anno}</td>`;
+
+                    columns.forEach(col => {
+                        const valObj = indices[col.cat] ? indices[col.cat][col.key] : null;
+                        if (valObj) {
+                            const rating = IndicesModule.getRating(col.key, valObj.value);
+                            const formatted = valObj.format === 'percent' ? valObj.value.toFixed(2) + '%' : valObj.value.toFixed(2);
+                            const color = rating.color === 'green' ? '#16a34a' : (rating.color === 'orange' ? '#d97706' : (rating.color === 'red' ? '#dc2626' : (rating.color === 'blue' ? '#2563eb' : '#374151')));
+
+                            const tooltip = valObj.formula ? `Formula: ${valObj.formula}` : '';
+
+                            row.innerHTML += `<td style="color:${color}; font-weight:500; cursor: help;" title="${tooltip}">${formatted}</td>`;
+                        } else {
+                            row.innerHTML += `<td>-</td>`;
+                        }
+                    });
+                    tbody.appendChild(row);
+                } catch (e) {
+                    console.error("Error creating table row for", c.nome, e);
+                }
+            });
+        }
+
+        // Function to update the standalone indices chart
+        function updateIndicesChart() {
+            const ctx = document.getElementById('indicesChart');
+            if (!ctx) return;
+
+            if (typeof Chart === 'undefined') {
+                console.warn("Chart.js not loaded");
+                ctx.parentNode.innerHTML = '<p class="text-center text-red-500">Impossibile caricare il grafico (Chart.js mancante)</p>';
+                return;
+            }
+
+            const select = document.getElementById('indicesChartSelect');
+            const metricKey = select ? select.value : 'roe'; // default
+
+            // Destroy previous chart instance if exists
+            if (window.indicesChartInstance) {
+                window.indicesChartInstance.destroy();
+            }
+
+            // Filter data using loose equality to match IDs (string vs number)
+            const filteredCompanies = companies.filter(c =>
+                selectedCompanies.some(id => id == c.id)
+            );
+            // Sort by year for better line chart
+            filteredCompanies.sort((a, b) => a.anno - b.anno);
+
+            const labels = filteredCompanies.map(c => `${c.nome} ${c.anno}`);
+            const dataValues = filteredCompanies.map(c => {
+                try {
+                    const indices = IndicesModule.calculate(c);
+                    let val = 0;
+                    // Iterate all categories to find the key
+                    ['liquidita', 'solidita', 'redditivita', 'efficienza'].forEach(catKey => {
+                        if (indices[catKey] && indices[catKey][metricKey]) {
+                            val = indices[catKey][metricKey].value;
+                        }
+                    });
+                    return val;
+                } catch (e) {
+                    console.error("Error extracting metric for chart:", e);
+                    return 0;
+                }
+            });
+
+            // Determine Label and Color based on metric
+            let label = metricKey.toUpperCase();
+            let color = '#3b82f6';
+            // ... custom colors logic if needed
+
+            const chartConfig = {
+                type: 'bar',
+                data: {
+                    labels: labels,
+                    datasets: [{
+                        label: label,
+                        data: dataValues,
+                        backgroundColor: color,
+                        borderColor: color,
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: {
+                        legend: { display: false },
+                        title: { display: true, text: `Confronto ${label}` }
+                    },
+                    scales: {
+                        y: { beginAtZero: true }
+                    }
+                }
+            };
+
+            window.indicesChartInstance = new Chart(ctx, chartConfig);
+        }
+
+
+        // --- Global Toggle Functions ---
+
+        function expandAll(containerId) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+
+            // Show all hidden rows
+            const hiddenRows = container.querySelectorAll('tr[style*="display: none"]');
+            hiddenRows.forEach(row => row.style.display = 'table-row');
+
+            // Update all toggle buttons to minus
+            const buttons = container.querySelectorAll('button[id^="btn-"]');
+            buttons.forEach(btn => btn.textContent = '−');
+        }
+
+        function collapseAll(containerId) {
+            const container = document.getElementById(containerId);
+            if (!container) return;
+
+            // We only want to hide CHILD rows.
+            // In our structure, child rows have a class `child-of-...`
+            // Top level rows do not have this class (or have it as empty/null in generation logic check)
+            // Actually, createRows logic: level 0 has childClass = '' (because parentId is null).
+
+            // So we can hide all rows that have a class starting with "child-of-"
+            const childRows = container.querySelectorAll('tr[class*="child-of-"]');
+            childRows.forEach(row => row.style.display = 'none');
+
+            // Update all toggle buttons to plus
+            const buttons = container.querySelectorAll('button[id^="btn-"]');
+            buttons.forEach(btn => btn.textContent = '+');
+        }
